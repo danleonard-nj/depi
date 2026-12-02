@@ -61,18 +61,19 @@ raise), so older `except RuntimeError` handlers still catch it.
 
 ## Async scope exit
 
-An async scope disposes async resources before the plain `dispose()`:
+An async scope awaits async cleanup hooks:
 
 ```python
 async with provider.create_scope() as scope:
     session = await scope.resolve_async(DbSession)
     ...
-# scope.__aexit__ runs: awaits __aexit__ on each scoped instance that defines
-# it, then calls dispose()
+# scope.aclose() runs: each scoped instance, newest first, gets its dispose(),
+# aclose() or close() -- awaited when it is async
 ```
 
-So a scoped service can hold an async resource and clean it up with an
-`async def __aexit__`. See [Disposal](disposal.md).
+So a scoped service can hold an async resource and release it in an
+`async def aclose()`. `__aexit__` is not a cleanup hook. See
+[Disposal](disposal.md).
 
 ## Concurrency
 

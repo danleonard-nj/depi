@@ -93,7 +93,7 @@ The run pauses at the `publish` job until you approve it in the Actions tab.
 
 Two constraints shape the order:
 
-1. **Core first.** The adapters declare `pydepi>=0.1,<0.2`, so an adapter published before core exists is installable-but-broken. This is self-enforcing, not just documented — the build job installs the finished wheel into a clean virtualenv, so tagging an adapter too early fails *before* anything uploads:
+1. **Core first.** The adapters declare `pydepi>=0.1,<0.3`, so an adapter published before core exists is installable-but-broken. This is self-enforcing, not just documented — the build job installs the finished wheel into a clean virtualenv, so tagging an adapter too early fails *before* anything uploads:
 
    ```
    ERROR: Could not find a version that satisfies the requirement pydepi<0.2,>=0.1
@@ -143,7 +143,7 @@ Actions → **Release** → **Run workflow**, pick a package and `testpypi`. Thi
 
 ## Version compatibility between packages
 
-Adapters pin `pydepi>=0.1,<0.2` and build against `depi.integration.BaseInjector` and `depi.context`. That range is the contract:
+Adapters pin `pydepi>=0.1,<0.3` and build against `depi.integration.BaseInjector` and `depi.context`. That range is the contract:
 
 - A **core** change that alters either of those is a breaking change for all four adapters. Widen the adapter pins in the same PR that makes it, and release core first.
 - An **adapter** change touching only its own framework needs no core release at all. That independence is the reason for the split.

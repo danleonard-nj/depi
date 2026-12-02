@@ -78,14 +78,14 @@ async def test_sync_resolve_of_an_unbuilt_async_session_is_rejected():
 async def test_scoped_session_is_closed_by_async_scope_exit():
     """
     The per-request-session variant: a scoped wrapper owns the ClientSession and
-    closes it in ``__aexit__``, which the async web adapters route request
-    teardown through.
+    closes it in ``aclose()``, which async scope exit -- and so the async web
+    adapters' request teardown -- awaits.
     """
     class RequestHttp:
         def __init__(self):
             self.session = aiohttp.ClientSession()
 
-        async def __aexit__(self, *exc):
+        async def aclose(self):
             await self.session.close()
 
     services = ServiceCollection()

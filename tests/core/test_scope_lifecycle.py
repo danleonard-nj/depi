@@ -8,7 +8,7 @@ what a disposed scope does next.
 
 import pytest
 
-from depi import ServiceCollection
+from depi import ContainerDisposedError, ServiceCollection
 
 
 class Tracked:
@@ -114,21 +114,18 @@ def test_scopes_are_independent_of_one_another(collection):
     assert second.resolve(Tracked) is b, 'disposing one scope disturbed another'
 
 
-def test_a_disposed_scope_starts_over_rather_than_raising(collection):
+def test_a_disposed_scope_refuses_to_resolve(collection):
     """
-    Documenting current behaviour: dispose() clears the scope's instances but
-    does not seal it, so a later resolve produces a fresh instance instead of
-    raising. Framework adapters never reuse a scope, so this only shows up in
-    hand-rolled code.
+    A disposed scope used to start over with fresh instances that nothing
+    would ever dispose. It now raises instead.
     """
     scope = collection.build_provider().create_scope()
     first = scope.resolve(Tracked)
     scope.dispose()
 
-    second = scope.resolve(Tracked)
     assert first.disposed
-    assert second is not first
-    assert not second.disposed
+    with pytest.raises(ContainerDisposedError):
+        scope.resolve(Tracked)
 
 
 def test_context_manager_disposes_on_exit(collection):
@@ -149,13 +146,16 @@ def test_context_manager_disposes_when_the_block_raises(collection):
 
 
 @pytest.mark.asyncio
-async def test_async_exit_awaits_cleanup_before_disposing():
-    """__aexit__ must await async cleanup first, then run sync disposal."""
+async def test_async_exit_calls_one_hook_and_never_aexit():
+    """dispose() outranks aclose(); __aexit__ is never called on an unentered instance."""
     order = []
 
     class AsyncResource:
         async def __aexit__(self, *exc):
             order.append('aexit')
+
+        async def aclose(self):
+            order.append('aclose')
 
         def dispose(self):
             order.append('dispose')
@@ -167,4 +167,4 @@ async def test_async_exit_awaits_cleanup_before_disposing():
     async with provider.create_scope() as scope:
         scope.resolve(AsyncResource)
 
-    assert order == ['aexit', 'dispose']
+    assert order == ['dispose']

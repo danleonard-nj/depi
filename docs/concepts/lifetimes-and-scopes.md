@@ -77,9 +77,10 @@ Inside a scope, [`scope.resolve`][depi.ServiceScope.resolve]:
 - **transient** → a new instance each call.
 
 When the `with` block exits, [`dispose()`][depi.ServiceScope.dispose] is called:
-every scoped instance with a `dispose()` method has it invoked, then the scope's
-caches are cleared. `async with` additionally awaits `__aexit__` on scoped
-instances that define it, before `dispose()`. See [Disposal](disposal.md).
+each scoped instance, newest first, has its `dispose()`, `aclose()` or `close()`
+called, and the scope can no longer resolve. `async with` calls
+[`aclose()`][depi.ServiceScope.aclose] instead, which awaits async hooks. See
+[Disposal](disposal.md).
 
 Scopes are cheap to create. Nesting is allowed — an inner scope is independent of
 the outer one, not a child of it.

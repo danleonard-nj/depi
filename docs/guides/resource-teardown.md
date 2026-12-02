@@ -1,7 +1,7 @@
 # Releasing resources
 
-**Goal:** close what you open. `depi` disposes scoped instances; process-wide
-resources are your responsibility.
+**Goal:** close what you open. `depi` disposes scoped instances when their scope
+ends, and the singletons it built when you dispose the provider.
 
 Background: [Disposal](../concepts/disposal.md).
 
@@ -36,56 +36,80 @@ with provider.create_scope() as scope:
 Under a web framework the adapter creates and disposes the request scope, so
 `UnitOfWork` is cleaned up at the end of every request with no extra code.
 
-## Async per-request resources: use `__aexit__`
+## Async per-request resources: use `aclose()`
 
 ```python
 class DbSession:
-    async def __aexit__(self, exc_type, exc, tb) -> None:
+    async def aclose(self) -> None:
         await self._session.close()
 
 services.add_scoped(DbSession)
 ```
 
 An `async with` scope — and the async web adapters (Quart, FastAPI, async
-Django) — await `__aexit__` before `dispose()`. The sync adapters do not; they
-call `dispose()` only.
+Django) — await `aclose()`. The sync adapters (Flask, sync Django) cannot: the
+resource stays open and a warning is logged.
 
-If a service holds both sync and async resources, put the async cleanup in
-`__aexit__` and the sync cleanup in `dispose()`; both run under an async scope.
+`depi` calls one hook per instance — `dispose()`, else `aclose()`, else `close()`
+— so a service holding both sync and async resources releases both from a single
+`async def aclose()`. Do not also define `dispose()`, which would win.
+`__aexit__` is never called; see [Disposal](../concepts/disposal.md).
 
 ## Disposal errors are logged, not raised
 
-If a scoped instance's `dispose()` raises, `depi` catches it, logs a warning
-(`logging.getLogger("depi.services")`), and continues disposing the rest. Do not
-rely on a `dispose()` exception propagating.
+If an instance's cleanup hook raises, sync or async, `depi` catches it, logs a
+warning (`logging.getLogger("depi.services")`), and continues disposing the rest.
+Do not rely on the exception propagating. This holds for scopes and the provider
+alike.
 
-## Process-wide resources: close them yourself
+## Process-wide resources: dispose the provider
 
-`depi` never disposes singletons. A singleton connection pool, HTTP client, or
-Kafka producer stays open until garbage-collected. For deterministic shutdown,
-hold the reference in the composition root and close it after the app stops:
+A singleton connection pool, HTTP client, or Kafka producer that `depi` built is
+disposed with the provider. Use the provider as a context manager around the
+application's lifetime:
 
 ```python
 def main() -> None:
-    provider = build_container()
-    pool = provider.resolve(ConnectionPool)
-    try:
+    with build_container() as provider:
         provider.resolve(App).run()
-    finally:
-        pool.close()
+    # ConnectionPool.dispose() called here
 ```
 
-For an async app:
+For an async app, use `async with` (or `await provider.aclose()`), which awaits
+`httpx.AsyncClient.aclose()` and `aiohttp.ClientSession.close()`. A synchronous
+`dispose()` would leave them open:
 
 ```python
 async def main() -> None:
-    provider = build_container()
-    client = await provider.resolve_async(AsyncClient)
-    try:
-        await provider.resolve_async(App).run()
-    finally:
-        await client.aclose()
+    async with build_container() as provider:
+        await (await provider.resolve_async(App)).run()
+    # AsyncClient.aclose() awaited here
 ```
 
-There is no `provider.dispose()` to do this for you — see
-[Limitations](../about/limitations.md#no-provider-level-disposal).
+## Disposing the provider under a web framework
+
+The adapters dispose request scopes but **never the root provider** — it is
+yours, and may outlive one app (tests, several apps sharing a container).
+Dispose it from the framework's shutdown point, after the server has stopped
+taking requests: a request that starts after disposal fails with
+`ContainerDisposedError`.
+
+- **FastAPI / Starlette:** the app's lifespan. The `depi` middleware passes
+  lifespan events through, so wrap your own:
+
+    ```python
+    @asynccontextmanager
+    async def lifespan(app):
+        async with provider:
+            yield
+    ```
+
+- **Quart:** an `@app.after_serving` function that awaits `provider.aclose()`.
+- **Flask:** WSGI has no shutdown event. Dispose the provider where you start
+  the server (`try` / `finally` around `app.run()`), or accept process exit.
+- **Django:** no shutdown signal. Under ASGI, wrap the application in your own
+  lifespan handler; otherwise rely on process exit.
+
+Singletons are disposed dependents-first. An instance you constructed yourself
+and registered with `add_singleton(instance=...)` is not disposed: close it
+yourself after disposing the provider.

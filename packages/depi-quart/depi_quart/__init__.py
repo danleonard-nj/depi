@@ -3,7 +3,8 @@ Quart integration.
 
 The async counterpart to the Flask integration. Disposal goes through
 ``ServiceScope.__aexit__`` so scoped instances holding async resources get
-awaited cleanup before the sync ``dispose()`` runs.
+awaited cleanup (pydepi 0.2 awaits their ``aclose()``; 0.1 awaited their
+``__aexit__``).
 """
 
 from quart import g

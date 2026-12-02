@@ -72,8 +72,9 @@ because `UserService` is registered.
 
 `DepiScopeMiddleware` returns a sync or async middleware to match whatever
 `get_response` Django hands it, so the sync/async decision is made per
-deployment, not forced by the adapter. The async path routes disposal through
-`__aexit__`; the sync path calls `dispose()`.
+deployment, not forced by the adapter. The async path disposes the scope
+asynchronously, awaiting async cleanup hooks; the sync path disposes it
+synchronously, which cannot release async resources.
 
 The async request path is exercised at the middleware level in the test suite
 but has not been run end-to-end through an ASGI server — see

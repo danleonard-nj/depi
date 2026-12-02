@@ -61,7 +61,7 @@ The vocabulary — `ServiceCollection`, `ServiceProvider`, and the singleton / s
 
 ## What you get
 
-- **Three lifetimes.** Transient (new on every resolution), singleton (one per provider), scoped (one per scope, typically per request). Scopes are context managers that dispose what they own, and `async with` awaits async cleanup first. → [Lifetimes and scopes](https://danleonard-nj.github.io/depi/concepts/lifetimes-and-scopes/)
+- **Three lifetimes.** Transient (new on every resolution), singleton (one per provider), scoped (one per scope, typically per request). Scopes and the provider are context managers that dispose what they own (scoped instances, and the singletons the provider built), and `async with` awaits async cleanup first. → [Lifetimes and scopes](https://danleonard-nj.github.io/depi/concepts/lifetimes-and-scopes/)
 - **Validation before use.** `build_provider()` walks the whole graph: cycles, missing registrations, and singletons depending on shorter-lived services fail at startup rather than in traffic. → [The dependency graph](https://danleonard-nj.github.io/depi/concepts/dependency-graph/)
 - **Async throughout.** Async factories, `resolve_async`, mixed sync/async graphs, coroutine-safe singleton creation, and awaited scoped teardown. → [Async](https://danleonard-nj.github.io/depi/concepts/async/)
 - **Factories for what annotations cannot reach.** A factory takes one argument — the provider or scope — and resolves what it needs. This is how third-party SDK clients get wired. → [Factories](https://danleonard-nj.github.io/depi/concepts/factories/)
@@ -207,7 +207,7 @@ tests/
   core/  integrations/  benchmarks/
 ```
 
-Tests for every package live together under `tests/`, so an adapter breaking against a new framework release is caught immediately — but they run as separate CI jobs, so a broken adapter cannot turn the core suite red. Adapters build against `depi.integration.BaseInjector` and `depi.context`, and pin `pydepi>=0.1,<0.2`.
+Tests for every package live together under `tests/`, so an adapter breaking against a new framework release is caught immediately — but they run as separate CI jobs, so a broken adapter cannot turn the core suite red. Adapters build against `depi.integration.BaseInjector` and `depi.context`, and pin `pydepi>=0.1,<0.3`.
 
 ## Roadmap
 

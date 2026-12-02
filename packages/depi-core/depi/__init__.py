@@ -22,6 +22,7 @@ from .context import (
 from .exceptions import (
     AsyncFactoryError,
     CircularDependencyError,
+    ContainerDisposedError,
     DepiError,
     InvalidLifetimeError,
     MissingAnnotationError,
@@ -68,5 +69,6 @@ __all__ = [
     'UnregisteredDependencyError',
     'ScopeRequiredError',
     'AsyncFactoryError',
+    'ContainerDisposedError',
     'NoActiveScopeError',
 ]

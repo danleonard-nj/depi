@@ -8,6 +8,32 @@ Update the relevant section **before** tagging a release — the tag and the pac
 
 ## pydepi
 
+### [0.2.0] — Unreleased
+
+Breaking: async cleanup moves from `__aexit__` to `aclose()`, and disposed scopes are sealed. See *Changed*.
+
+#### Added
+
+- Provider disposal. `ServiceProvider.dispose()` and `await ServiceProvider.aclose()`, also run by `with` / `async with` exit, release the singletons the provider constructed, whether built by `build()` / `build_async()` or lazily on first resolve. Instances passed to `add_singleton(instance=...)` belong to the caller and are never disposed, even when a factory forwards to one. Previously nothing disposed singletons.
+- `ServiceScope.aclose()`, the async counterpart of `dispose()`; `async with` exit now calls it.
+- `ContainerDisposedError` (a `ResolutionError`), raised when resolving from a disposed provider or scope, resolving from a live scope whose provider was disposed, or creating a scope from (or building) a disposed provider.
+
+#### Changed
+
+- **Cleanup hooks.** Disposal calls exactly one hook per instance: `dispose()`, else `aclose()`, else `close()`, awaiting the result under async disposal. `close()` is new, so any scoped or singleton instance with a `close()` now has it called at teardown.
+- **`__aexit__` is no longer called** (breaking). 0.1 awaited it on scoped instances during async scope exit without ever entering them. A class whose only cleanup is `__aexit__` is now left open, with a warning logged; give it `aclose()`. A class can support both versions by defining `aclose()` and an `__aexit__` that awaits it.
+- **Synchronous disposal does not run async hooks.** An `async def` hook is skipped and a coroutine returned by any other hook is closed unawaited; the resource stays open and a warning is logged. Use `aclose()` / `async with`. No event loop is started and no task or future is cancelled.
+- **Order.** Instances are disposed newest first (dependents before their dependencies), across sync and async hooks. 0.1 disposed scoped instances oldest first, with all `__aexit__` calls before all `dispose()` calls.
+- **Each object is disposed once**, even when several registrations resolve to it. A scope no longer disposes a singleton or caller-supplied instance returned by a scoped factory.
+- **A failing async hook** is logged and the rest are still disposed, as sync hooks already were.
+- **A disposed scope raises `ContainerDisposedError`** instead of building fresh instances that nothing would dispose.
+- **Constructed singletons are no longer written back to their registration.** `build()` set `DependencyRegistration.instance`, so every provider built from the same `ServiceCollection` shared the first one's eager and factory singletons. Each provider now owns its own.
+
+#### Fixed
+
+- `build()` constructed an eager singleton a second time when a factory singleton earlier in the build order had already resolved it, so the factory's result held a different instance from the one everyone else received.
+- Concurrent `ServiceScope.resolve_async` calls for the same scoped service could each construct an instance when construction awaited (an async factory, or an async dependency). The scope kept only the last one, so callers received different objects and the others were never disposed. Scoped construction in `resolve_async` is now guarded by a per-type `asyncio.Lock`, as lazy singletons already were.
+
 ### [0.1.1] — 2026-11-11
 
 #### Fixed
@@ -45,6 +71,12 @@ First public release. The container itself has no dependencies.
 
 ## pydepi-flask
 
+### [0.1.1] — Unreleased
+
+#### Changed
+
+- Accepts pydepi 0.2 (`pydepi>=0.1,<0.3`). The adapter is unchanged and is tested against both 0.1.1 and 0.2.0. Under 0.2, request-scope disposal calls each scoped instance's `dispose()`, `aclose()` or `close()` instead of `__aexit__`; see the pydepi 0.2.0 entry.
+
 ### [0.1.0] — 2026-09-02
 
 #### Added
@@ -62,6 +94,12 @@ First public release. The container itself has no dependencies.
 
 ## pydepi-quart
 
+### [0.1.1] — Unreleased
+
+#### Changed
+
+- Accepts pydepi 0.2 (`pydepi>=0.1,<0.3`). The adapter is unchanged and is tested against both 0.1.1 and 0.2.0. Under 0.2, request-scope disposal calls each scoped instance's `dispose()`, `aclose()` or `close()` instead of `__aexit__`; see the pydepi 0.2.0 entry.
+
 ### [0.1.0] — 2026-09-02
 
 #### Added
@@ -72,6 +110,12 @@ First public release. The container itself has no dependencies.
 ---
 
 ## pydepi-fastapi
+
+### [0.1.1] — Unreleased
+
+#### Changed
+
+- Accepts pydepi 0.2 (`pydepi>=0.1,<0.3`). The adapter is unchanged and is tested against both 0.1.1 and 0.2.0. Under 0.2, request-scope disposal calls each scoped instance's `dispose()`, `aclose()` or `close()` instead of `__aexit__`; see the pydepi 0.2.0 entry.
 
 ### [0.1.0] — 2026-09-02
 
@@ -87,6 +131,12 @@ First public release. The container itself has no dependencies.
 ---
 
 ## pydepi-django
+
+### [0.1.1] — Unreleased
+
+#### Changed
+
+- Accepts pydepi 0.2 (`pydepi>=0.1,<0.3`). The adapter is unchanged and is tested against both 0.1.1 and 0.2.0. Under 0.2, request-scope disposal calls each scoped instance's `dispose()`, `aclose()` or `close()` instead of `__aexit__`; see the pydepi 0.2.0 entry.
 
 ### [0.1.0] — 2026-09-02
 

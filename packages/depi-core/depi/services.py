@@ -10,13 +10,14 @@ Provides:
 import logging
 from threading import Lock, RLock
 from functools import lru_cache
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Iterable, Optional
 import asyncio
 import inspect
 
 from .exceptions import (
     AsyncFactoryError,
     CircularDependencyError,
+    ContainerDisposedError,
     InvalidLifetimeError,
     MissingAnnotationError,
     ScopeRequiredError,
@@ -46,6 +47,75 @@ def _reject_awaitable(_type: type, instance: Any) -> None:
         f"Factory for '{_type.__name__}' returned an awaitable. "
         f"Use resolve_async() to resolve async factories."
     )
+
+def _cleanup_hook(instance: Any) -> Optional[Callable[[], Any]]:
+    """
+    The one method disposal calls on ``instance``: dispose(), else aclose(),
+    else close(). __aexit__ is never called, since depi never entered the
+    instance; one with no other hook is reported so its leak is not silent.
+    """
+    for name in ('dispose', 'aclose', 'close'):
+        hook = getattr(instance, name, None)
+        if callable(hook):
+            return hook
+    if hasattr(instance, '__aexit__'):
+        logger.warning(
+            f"{type(instance).__name__} has __aexit__ but no dispose(), aclose() "
+            f"or close(); depi does not call __aexit__, so it was not released"
+        )
+    return None
+
+
+def _dispose_instances(instances: Iterable[Any], owner: str) -> None:
+    """
+    Synchronously release each instance, in the order given. Failures are
+    logged and the rest are still released: disposal runs in teardown paths
+    where an exception would strand every resource after the failing one.
+
+    An async hook cannot be awaited here, so its resource is left open and
+    reported. A coroutine returned by a hook that did not look async is closed
+    unawaited so it does not warn later; other awaitables are left alone.
+    """
+    for instance in instances:
+        hook = _cleanup_hook(instance)
+        if hook is None:
+            continue
+        if inspect.iscoroutinefunction(hook):
+            result = None
+        else:
+            try:
+                result = hook()
+            except Exception as e:
+                logger.warning(f"Error disposing {owner} instance: {e}")
+                continue
+            if not inspect.isawaitable(result):
+                continue
+            if inspect.iscoroutine(result):
+                result.close()
+        logger.warning(
+            f"{type(instance).__name__}.{hook.__name__}() is async and was not "
+            f"awaited by synchronous disposal; release the {owner} with aclose() "
+            f"or 'async with' instead"
+        )
+
+
+async def _adispose_instances(instances: Iterable[Any], owner: str) -> None:
+    """Async counterpart of _dispose_instances: awaits awaitable hook results."""
+    for instance in instances:
+        hook = _cleanup_hook(instance)
+        if hook is None:
+            continue
+        try:
+            result = hook()
+            if inspect.isawaitable(result):
+                await result
+        except Exception as e:
+            logger.warning(f"Error disposing {owner} instance: {e}")
+
+
+def _raise_disposed(owner: str) -> None:
+    raise ContainerDisposedError(f"Cannot use a {owner} after it has been disposed.")
+
 
 @lru_cache(maxsize=None)
 def get_signature(fn):
@@ -318,12 +388,14 @@ class ServiceProvider:
       - resolve_async(type)→ async instance
       - build() / build_async() → pre-instantiate singletons
       - create_scope() → new ServiceScope for scoped lifetimes
+      - dispose() / async with → dispose the singletons it constructed
     """
 
     __slots__ = (
         '_service_collection', '_dependency_lookup', '_dependencies', '_singleton_instances',
         '_cache', '_cache_lock', '_singletons', '_factories', '_transients',
-        '_async_singleton_locks', '_async_lock_dict_lock'
+        '_async_singleton_locks', '_async_lock_dict_lock', '_owned_instances',
+        '_owned_ids', '_external_ids', '_disposed'
     )
 
     def __init__(self, service_collection: ServiceCollection):
@@ -341,6 +413,21 @@ class ServiceProvider:
         # sync Lock held only while reading or inserting lock objects.
         self._async_singleton_locks: dict[type, asyncio.Lock] = {}
         self._async_lock_dict_lock = Lock()
+        # Singletons this provider constructed, distinct by identity, in
+        # construction order. A dependency finishes construction before its
+        # dependent, so disposing in reverse tears dependents down first.
+        # Instances passed to add_singleton(instance=...) belong to the caller
+        # and are never owned, even when a forwarding factory returns one.
+        # Scopes consult both id sets so a scoped factory that returns a
+        # singleton does not make the scope dispose it.
+        self._owned_instances: list[Any] = []
+        self._owned_ids: set[int] = set()
+        self._external_ids = {
+            id(reg.instance)
+            for reg in self._dependencies
+            if reg.instance is not None
+        }
+        self._disposed = False
         self._initialize_provider()
 
     def _initialize_provider(self) -> None:
@@ -374,6 +461,9 @@ class ServiceProvider:
             instance = cache.get(dep_type)
             if instance is not None:
                 return instance
+            # Disposal empties the cache, so a disposed provider always lands here.
+            if self._disposed:
+                _raise_disposed('ServiceProvider')
 
             # RLock allows the same thread to re-enter while constructing a
             # singleton whose constructor itself calls resolve() for another
@@ -392,10 +482,13 @@ class ServiceProvider:
                 else:
                     instance = reg.activate(self)
 
+                self._own(instance)
                 cache[dep_type] = instance
                 return instance
 
         elif lifetime == Lifetime.Transient:
+            if self._disposed:
+                _raise_disposed('ServiceProvider')
             if reg.factory:
                 instance = reg.factory(self)
                 if inspect.isawaitable(instance):
@@ -423,6 +516,8 @@ class ServiceProvider:
             instance = self._singleton_instances.get(dep_type)
             if instance is not None:
                 return instance
+            if self._disposed:
+                _raise_disposed('ServiceProvider')
 
             # Per-type asyncio.Lock is required for coroutine-safe lazy singleton
             # construction. A single global async lock would deadlock when singleton
@@ -450,16 +545,19 @@ class ServiceProvider:
                         inst = await inst
                     instance = inst
                 elif reg.instance is not None:
-                    # Pre-built during build() phase
+                    # Supplied by the caller through add_singleton(instance=...)
                     instance = reg.instance
                 else:
                     # Lazy singleton via async constructor injection
                     instance = await reg.activate_async(self)
 
+                self._own(instance)
                 self._singleton_instances[dep_type] = instance
                 return instance
 
         elif reg.lifetime == Lifetime.Transient:
+            if self._disposed:
+                _raise_disposed('ServiceProvider')
             if reg.factory:
                 inst = reg.factory(self)
                 return await inst if inspect.isawaitable(inst) else inst
@@ -602,6 +700,8 @@ class ServiceProvider:
         singletons are validated/ordered here and constructed lazily on
         first resolve().
         """
+        if self._disposed:
+            _raise_disposed('ServiceProvider')
         # Validate dependencies before building
         self._validate_dependencies()
         # whole-graph cycle check across every lifetime (lenient on missing deps)
@@ -613,7 +713,13 @@ class ServiceProvider:
         for reg in sorted_deps:
             if not (reg.factory or reg.eager):
                 continue
-            if reg.instance is None:
+            # Already built while resolving an earlier registration's
+            # dependencies (a factory may resolve an eager singleton).
+            if reg.dependency_type in self._singleton_instances:
+                continue
+            if reg.instance is not None:
+                inst = reg.instance
+            else:
                 if reg.factory:
                     inst = reg.factory(self)
                     # support coroutine factories
@@ -630,9 +736,9 @@ class ServiceProvider:
                             inst = asyncio.run(inst)
                 else:
                     inst = reg.activate(self)
-                reg.instance = inst
+            self._own(inst)
             with self._cache_lock:
-                self._singleton_instances[reg.dependency_type] = reg.instance
+                self._singleton_instances[reg.dependency_type] = inst
         return self
 
     async def build_async(self) -> 'ServiceProvider':
@@ -640,6 +746,8 @@ class ServiceProvider:
         Async variant of build(): validates/orders every singleton, but only
         constructs factories and singletons explicitly marked eager=True.
         """
+        if self._disposed:
+            _raise_disposed('ServiceProvider')
         # Validate dependencies before building
         self._validate_dependencies()
         # whole-graph cycle check across every lifetime (lenient on missing deps)
@@ -651,21 +759,73 @@ class ServiceProvider:
         for reg in sorted_deps:
             if not (reg.factory or reg.eager):
                 continue
-            if reg.instance is None:
-                if reg.factory:
-                    inst = reg.factory(self)
-                    if asyncio.iscoroutine(inst):
-                        inst = await inst
-                else:
-                    inst = await reg.activate_async(self)
-                reg.instance = inst
+            if reg.dependency_type in self._singleton_instances:
+                continue
+            if reg.instance is not None:
+                inst = reg.instance
+            elif reg.factory:
+                inst = reg.factory(self)
+                if asyncio.iscoroutine(inst):
+                    inst = await inst
+            else:
+                inst = await reg.activate_async(self)
+            self._own(inst)
             with self._cache_lock:
-                self._singleton_instances[reg.dependency_type] = reg.instance
+                self._singleton_instances[reg.dependency_type] = inst
         return self
 
     def create_scope(self) -> 'ServiceScope':
         """Begin a new scoped lifetime context."""
+        if self._disposed:
+            _raise_disposed('ServiceProvider')
         return ServiceScope(self)
+
+    def _own(self, instance: Any) -> None:
+        """Record a singleton this provider constructed, once per object."""
+        key = id(instance)
+        if key in self._owned_ids or key in self._external_ids:
+            return
+        self._owned_ids.add(key)
+        self._owned_instances.append(instance)
+
+    def _begin_disposal(self) -> list[Any]:
+        """Mark disposed and hand back the owned singletons, newest first."""
+        self._disposed = True
+        self._singleton_instances.clear()
+        owned, self._owned_instances = self._owned_instances, []
+        owned.reverse()
+        return owned
+
+    def __enter__(self) -> 'ServiceProvider':
+        return self
+
+    def __exit__(self, exc_type, exc_value, traceback) -> None:
+        self.dispose()
+
+    async def __aenter__(self) -> 'ServiceProvider':
+        return self
+
+    async def __aexit__(self, exc_type, exc_value, traceback) -> None:
+        await self.aclose()
+
+    def dispose(self) -> None:
+        """
+        Release the singletons this provider constructed, dependents first,
+        calling each one's dispose(), aclose() or close() (the first it has).
+
+        Synchronous: an async hook cannot be awaited, so that resource is left
+        open and a warning is logged. Use ``aclose()`` when any singleton needs
+        async cleanup. Instances registered with ``add_singleton(instance=...)``
+        are left for the caller. Failures are logged and the rest are still
+        released. Afterwards resolving, building or creating a scope raises
+        ContainerDisposedError; a second call does nothing. Scopes created from
+        this provider keep their own instances but can no longer resolve.
+        """
+        _dispose_instances(self._begin_disposal(), owner='singleton')
+
+    async def aclose(self) -> None:
+        """Async ``dispose()``: awaits async hooks such as ``AsyncClient.aclose()``."""
+        await _adispose_instances(self._begin_disposal(), owner='singleton')
 
 
 class ServiceScope:
@@ -676,7 +836,7 @@ class ServiceScope:
 
     __slots__ = (
         '_provider', '_scoped_instances', '_dependency_lookup',
-        '_cache', '_cache_lock'
+        '_cache', '_cache_lock', '_async_locks', '_disposed'
     )
 
     def __init__(self, provider: ServiceProvider):
@@ -685,6 +845,10 @@ class ServiceScope:
         self._dependency_lookup = provider._dependency_lookup
         self._cache: dict = {}
         self._cache_lock = Lock()
+        # Per-type locks for scoped construction in resolve_async. A scope is
+        # driven from a single event loop, so plain dict access is enough here.
+        self._async_locks: dict[type, asyncio.Lock] = {}
+        self._disposed = False
 
     def __enter__(self) -> 'ServiceScope':
         return self
@@ -696,11 +860,7 @@ class ServiceScope:
         return self
 
     async def __aexit__(self, exc_type, exc_value, traceback) -> None:
-        # Allow async cleanup handlers on scoped instances
-        for inst in self._scoped_instances.values():
-            if hasattr(inst, '__aexit__'):
-                await inst.__aexit__(exc_type, exc_value, traceback)
-        self.dispose()
+        await self.aclose()
 
     def resolve(self, _type: type) -> Any:
         """
@@ -716,6 +876,8 @@ class ServiceScope:
                 ``resolve_async``.
         """
         provider = self._provider
+        if self._disposed or provider._disposed:
+            _raise_disposed('ServiceScope' if self._disposed else 'ServiceProvider')
         reg = provider._get_registered_dependency(_type)
         life = reg.lifetime
 
@@ -763,6 +925,8 @@ class ServiceScope:
             UnregisteredDependencyError: ``_type`` has no registration.
         """
         provider = self._provider
+        if self._disposed or provider._disposed:
+            _raise_disposed('ServiceScope' if self._disposed else 'ServiceProvider')
         reg = provider._get_registered_dependency(_type)
         life = reg.lifetime
 
@@ -770,29 +934,39 @@ class ServiceScope:
         if life is Lifetime.Singleton:
             return await provider.resolve_async(_type)
 
-        insts = self._scoped_instances
+        if life is not Lifetime.Scoped:
+            return await self._construct_async(reg)
 
-        # Scoped: return cached if present
-        if life is Lifetime.Scoped:
+        insts = self._scoped_instances
+        inst = insts.get(_type)
+        if inst is not None:
+            return inst
+
+        # Coroutines that both miss the cache while construction is suspended
+        # would each build an instance, and the one overwritten in the cache
+        # would never be disposed. The per-type lock makes later callers wait
+        # and reuse the first instance, as ServiceProvider does for singletons.
+        lock = self._async_locks.get(_type)
+        if lock is None:
+            lock = self._async_locks[_type] = asyncio.Lock()
+
+        async with lock:
             inst = insts.get(_type)
             if inst is not None:
                 return inst
 
-        # Transient or new Scoped instance
+            inst = await self._construct_async(reg)
+            insts[_type] = inst
+            return inst
+
+    async def _construct_async(self, reg: DependencyRegistration) -> Any:
         factory = reg.factory
         if factory:
             inst = factory(self)
             if asyncio.iscoroutine(inst):
                 inst = await inst
-        else:
-            # fall back to the generic async activation
-            inst = await reg.activate_async(self)
-
-        # Cache scoped
-        if life is Lifetime.Scoped:
-            insts[_type] = inst
-
-        return inst
+            return inst
+        return await reg.activate_async(self)
 
     def is_registered(self, _type: type) -> bool:
         """Return True if ``_type`` has a registration. See ServiceProvider.is_registered."""
@@ -800,15 +974,37 @@ class ServiceScope:
 
     def dispose(self) -> None:
         """
-        Clear scoped instances and internal cache. Call dispose on disposable instances.
-        """
-        # Dispose of any disposable instances
-        for instance in self._scoped_instances.values():
-            if hasattr(instance, 'dispose') and callable(getattr(instance, 'dispose')):
-                try:
-                    instance.dispose()
-                except Exception as e:
-                    logger.warning(f"Error disposing scoped instance: {e}")
+        Release this scope's instances, newest first, calling each one's
+        dispose(), aclose() or close() (the first it has).
 
+        Synchronous: an async hook cannot be awaited, so that resource is left
+        open and a warning is logged; use ``aclose()`` or ``async with``.
+        Failures are logged and the rest are still released. Afterwards the
+        scope refuses to resolve; a second call does nothing.
+        """
+        _dispose_instances(self._begin_disposal(), owner='scoped')
+
+    async def aclose(self) -> None:
+        """Async ``dispose()``: awaits async hooks."""
+        await _adispose_instances(self._begin_disposal(), owner='scoped')
+
+    def _begin_disposal(self) -> list[Any]:
+        """
+        Mark disposed and hand back the distinct scoped instances, newest first.
+
+        A scoped factory may return a singleton or a caller-owned instance;
+        those are not the scope's to release.
+        """
+        self._disposed = True
+        provider = self._provider
+        seen: set[int] = set()
+        instances = []
+        for instance in reversed(self._scoped_instances.values()):
+            key = id(instance)
+            if key in seen or key in provider._owned_ids or key in provider._external_ids:
+                continue
+            seen.add(key)
+            instances.append(instance)
         self._scoped_instances.clear()
         self._cache.clear()
+        return instances

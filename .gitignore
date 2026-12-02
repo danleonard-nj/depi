@@ -182,3 +182,4 @@ cython_debug/
 .vscode/settings.json
 # Benchmark reports are ~50MB. The ** pattern already matches tests/ itself.
 tests/**/benchmark_results*.json
+.vs/
