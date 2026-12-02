@@ -259,6 +259,75 @@ async def test_concurrent_async_resolution_creates_one_singleton():
 
 
 @pytest.mark.asyncio
+async def test_concurrent_async_resolution_creates_one_scoped_instance():
+    """
+    Coroutines contending for a scoped service in one scope must share a single
+    instance. Before the per-type lock, each built its own and the one that lost
+    the cache write was never disposed.
+    """
+    constructed = []
+    disposed = []
+
+    class SlowScoped:
+        def __init__(self):
+            constructed.append(self)
+
+        def dispose(self):
+            disposed.append(self)
+
+    async def slow_factory(scope) -> SlowScoped:
+        await asyncio.sleep(0.01)
+        return SlowScoped()
+
+    services = ServiceCollection()
+    services.add_scoped(SlowScoped, factory=slow_factory)
+    provider = services.build_provider()
+
+    async with provider.create_scope() as scope:
+        results = await asyncio.gather(
+            *(scope.resolve_async(SlowScoped) for _ in range(10))
+        )
+
+    assert len(constructed) == 1, f'built {len(constructed)} times under contention'
+    assert all(r is results[0] for r in results)
+    assert disposed == constructed
+
+
+@pytest.mark.asyncio
+async def test_concurrent_scoped_resolution_with_a_scoped_dependency_does_not_deadlock():
+    """A scoped service awaiting another scoped service takes a second, separate lock."""
+
+    class Inner:
+        pass
+
+    class Outer:
+        def __init__(self, inner: Inner):
+            self.inner = inner
+
+    async def inner_factory(scope) -> Inner:
+        await asyncio.sleep(0.01)
+        return Inner()
+
+    services = ServiceCollection()
+    services.add_scoped(Inner, factory=inner_factory)
+    services.add_scoped(Outer)
+    provider = services.build_provider()
+
+    async with provider.create_scope() as scope:
+        outer, inner, again = await asyncio.wait_for(
+            asyncio.gather(
+                scope.resolve_async(Outer),
+                scope.resolve_async(Inner),
+                scope.resolve_async(Outer),
+            ),
+            timeout=1,
+        )
+
+    assert outer is again
+    assert outer.inner is inner
+
+
+@pytest.mark.asyncio
 async def test_unrelated_async_singleton_factories_initialize_concurrently():
     """Per-type locks must allow independent singleton construction to overlap."""
     active = 0
@@ -304,7 +373,7 @@ async def test_async_scope_cleans_prior_resources_when_later_construction_fails(
     cleaned = []
 
     class Resource:
-        async def __aexit__(self, *exc):
+        async def aclose(self):
             cleaned.append(True)
 
     class Broken:

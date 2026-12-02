@@ -19,6 +19,7 @@ flowchart TD
     ResolutionError --> UnregisteredDependencyError
     ResolutionError --> ScopeRequiredError
     ResolutionError --> AsyncFactoryError
+    ResolutionError --> ContainerDisposedError
     DepiError -. "also RuntimeError" .-> NoActiveScopeError
 ```
 
@@ -39,6 +40,7 @@ what was asked of it at that moment.
 | Transient/scoped dependency never registered | [`UnregisteredDependencyError`][depi.UnregisteredDependencyError] | first resolve |
 | Scoped service resolved with no scope | [`ScopeRequiredError`][depi.ScopeRequiredError] | resolve |
 | Async factory resolved through `resolve()` | [`AsyncFactoryError`][depi.AsyncFactoryError] | resolve |
+| Provider or scope used after disposal | [`ContainerDisposedError`][depi.ContainerDisposedError] | resolve, `create_scope()` |
 | `current_scope()` with nothing bound | [`NoActiveScopeError`][depi.NoActiveScopeError] | the call |
 
 ## Backwards compatibility

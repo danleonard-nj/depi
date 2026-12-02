@@ -30,6 +30,7 @@ __all__ = [
     'UnregisteredDependencyError',
     'ScopeRequiredError',
     'AsyncFactoryError',
+    'ContainerDisposedError',
     'NoActiveScopeError',
 ]
 
@@ -110,6 +111,16 @@ class AsyncFactoryError(ResolutionError, RuntimeError):
 
     Also derives from RuntimeError, which is what this used to be, so existing
     ``except RuntimeError`` handlers still catch it.
+    """
+
+
+class ContainerDisposedError(ResolutionError):
+    """
+    A provider or scope was used after it was disposed.
+
+    Raised when resolving from a disposed provider or scope, resolving from a
+    scope whose provider was disposed, or creating a scope from a disposed
+    provider.
     """
 
 

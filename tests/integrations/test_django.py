@@ -175,14 +175,20 @@ def test_middleware_matches_an_async_get_response():
 # --------------------------------------------------------------------------
 
 class AsyncResource:
-    """Scoped, with async cleanup, to prove __aexit__ is awaited."""
+    """
+    Scoped, with async cleanup, to prove it is awaited. Shaped like an httpx
+    client so it is released by pydepi 0.1.x (__aexit__) and 0.2.x (aclose).
+    """
 
     def __init__(self):
         self.cleaned = False
 
-    async def __aexit__(self, *exc):
+    async def aclose(self):
         self.cleaned = True
-        DISPOSED.append('aexit')
+        DISPOSED.append('aclose')
+
+    async def __aexit__(self, *exc):
+        await self.aclose()
 
 
 @pytest.fixture
@@ -203,15 +209,16 @@ async def test_async_middleware_binds_and_disposes_a_scope(async_provider):
 
     async def get_response(request):
         scope = current_scope()
-        scope.resolve(AsyncResource)
+        resource = scope.resolve(AsyncResource)
         scope.resolve(TrackedDisposable)
-        return 'response'
+        return resource
 
     middleware = DepiScopeMiddleware(get_response)
-    assert await middleware(object()) == 'response'
+    resource = await middleware(object())
 
-    # Async cleanup is awaited before synchronous disposal.
-    assert DISPOSED[0] == 'aexit'
+    # Async cleanup is awaited, and the sync disposable is released too.
+    assert resource.cleaned
+    assert DISPOSED.count('aclose') == 1
     assert len(DISPOSED) == 2
     with pytest.raises(NoActiveScopeError):
         current_scope()

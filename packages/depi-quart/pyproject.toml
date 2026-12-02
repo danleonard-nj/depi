@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pydepi-quart"
-version = "0.1.0"
+version = "0.1.1"
 description = "Quart integration for pydepi"
 readme = "README.md"
 license = {text = "MIT"}
@@ -26,7 +26,7 @@ requires-python = ">=3.10"
 dependencies = [
     # Pinned to a compatible core range: adapters build against depi.integration
     # and depi.context, so a core major bump is a breaking change for them.
-    "pydepi>=0.1,<0.2",
+    "pydepi>=0.1,<0.3",
     "quart>=0.18",
 ]
 

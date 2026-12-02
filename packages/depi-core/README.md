@@ -35,7 +35,7 @@ with provider.create_scope() as scope:
 - **Singleton** – one instance for the life of the provider
 - **Scoped** – one instance per scope, typically per HTTP request
 
-Scopes dispose their instances on exit, and `async with` awaits async cleanup first.
+Scopes dispose their instances on exit, the provider disposes the singletons it built, and `async with` awaits async cleanup first.
 
 ## Framework integrations
 

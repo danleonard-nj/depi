@@ -206,8 +206,8 @@ The use cases here are synchronous, so the async views above just call
 `provider.resolve(...)`. If a use case did async I/O — an async database driver,
 an HTTP call — you would register an [async factory](../concepts/async.md) and
 use `await provider.resolve_async(...)` (or `await scope.resolve_async(...)`).
-The Quart and FastAPI adapters dispose the scope through `__aexit__`, so a
-scoped service with an `async def __aexit__` gets awaited cleanup.
+The Quart and FastAPI adapters dispose the scope asynchronously, so a scoped
+service with an `async def aclose()` gets awaited cleanup.
 
 ## Checkpoint
 

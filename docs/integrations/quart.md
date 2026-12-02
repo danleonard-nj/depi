@@ -64,10 +64,10 @@ async def echo(key, greeter: Greeter):     # key stays Quart's
 ## Lifecycle and scope behaviour
 
 - Scope opened in `before_request`, disposed in `teardown_request`.
-- Disposal goes through [`ServiceScope.__aexit__`][depi.ServiceScope]: scoped
-  instances with an `async def __aexit__` get **awaited** cleanup before the
-  synchronous `dispose()` runs. This is the reason to use Quart over Flask for
-  async resources — see [Releasing resources](../guides/resource-teardown.md).
+- Disposal is asynchronous ([`ServiceScope.aclose`][depi.ServiceScope.aclose]):
+  scoped instances with an `async def aclose()` or `close()` get **awaited**
+  cleanup. This is the reason to use Quart over Flask for async resources — see
+  [Releasing resources](../guides/resource-teardown.md).
 - Scoped / singleton / transient behaviour is otherwise identical to every other
   adapter.
 

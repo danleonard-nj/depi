@@ -69,8 +69,10 @@ once at decoration time, not per request.
   in that request.
 - **Singletons**: shared across all requests.
 - **Transients**: new on every `resolve`.
-- Disposal calls `dispose()` on scoped instances. `__aexit__` is **not** awaited
-  — Flask is synchronous; use Quart for async cleanup.
+- Disposal is synchronous: scoped instances get `dispose()` or a synchronous
+  `close()`. An async `aclose()` / `close()` is **not** awaited, so that
+  resource stays open and a warning is logged — Flask is synchronous; use Quart
+  for async cleanup.
 
 The scope and its contextvar token are stored on `flask.g`, and teardown resets
 the contextvar. Werkzeug reuses worker threads, so a contextvar left set would

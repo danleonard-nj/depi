@@ -16,6 +16,7 @@ flowchart TD
     ResolutionError --> UnregisteredDependencyError
     ResolutionError --> ScopeRequiredError
     ResolutionError --> AsyncFactoryError
+    ResolutionError --> ContainerDisposedError
     DepiError -. "also RuntimeError" .-> NoActiveScopeError
 ```
 
@@ -36,4 +37,5 @@ which is what they were before the hierarchy existed.
         - UnregisteredDependencyError
         - ScopeRequiredError
         - AsyncFactoryError
+        - ContainerDisposedError
         - NoActiveScopeError

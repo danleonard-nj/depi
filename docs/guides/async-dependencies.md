@@ -57,8 +57,7 @@ must be reached through `resolve_async`.
 
 ## Async cleanup on a scoped service
 
-Give the scoped class an `async def __aexit__`. An `async with` scope awaits it
-before disposing:
+Give the scoped class an `async def aclose()`. An `async with` scope awaits it:
 
 ```python
 class DbSession:
@@ -66,7 +65,7 @@ class DbSession:
         self._pool = pool
         self._session = None
 
-    async def __aexit__(self, exc_type, exc, tb):
+    async def aclose(self):
         if self._session is not None:
             await self._session.close()
 
@@ -77,13 +76,17 @@ services.add_scoped(DbSession)
 async with provider.create_scope() as scope:
     session = await scope.resolve_async(DbSession)
     ...
-# DbSession.__aexit__ awaited, then dispose() if present
+# DbSession.aclose() awaited
 ```
 
-The async web adapters (Quart, FastAPI, async Django) route request-scope
-disposal through `__aexit__`, so this cleanup runs at the end of every request
-without extra wiring. The sync adapters (Flask, sync Django) call `dispose()`
-only — do not rely on `__aexit__` there.
+The async web adapters (Quart, FastAPI, async Django) dispose the request scope
+asynchronously, so this cleanup runs at the end of every request without extra
+wiring. The sync adapters (Flask, sync Django) dispose synchronously: an async
+hook is not awaited there, its resource stays open, and a warning is logged.
+
+pydepi 0.1.x awaited `__aexit__` instead. A class that must work with both
+versions can define `aclose()` and an `__aexit__` that awaits it, as
+`httpx.AsyncClient` does.
 
 ## Resolving under an async framework
 

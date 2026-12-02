@@ -140,15 +140,19 @@ async def test_scope_is_disposed_after_the_request(app, provider):
 
 @pytest.mark.asyncio
 async def test_async_cleanup_hooks_are_awaited_on_disposal(app, provider, services):
-    """Disposal goes through __aexit__, so async cleanup gets a chance to run."""
+    """Disposal is awaited, so async cleanup gets a chance to run."""
     awaited = []
 
     class AsyncResource:
         def __init__(self):
             self.name = 'resource'
 
-        async def __aexit__(self, exc_type, exc, tb):
+        # aclose() for pydepi 0.2.x, __aexit__ for 0.1.x, as httpx clients do.
+        async def aclose(self):
             awaited.append(self.name)
+
+        async def __aexit__(self, exc_type, exc, tb):
+            await self.aclose()
 
     services.add_scoped(AsyncResource)
     built = services.build_provider()

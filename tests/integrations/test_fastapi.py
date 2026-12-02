@@ -117,8 +117,12 @@ def test_async_cleanup_hooks_are_awaited_after_the_response(app, services):
     cleaned = []
 
     class AsyncResource:
-        async def __aexit__(self, exc_type, exc, tb):
+        # aclose() for pydepi 0.2.x, __aexit__ for 0.1.x, as httpx clients do.
+        async def aclose(self):
             cleaned.append('resource')
+
+        async def __aexit__(self, exc_type, exc, tb):
+            await self.aclose()
 
     services.add_scoped(AsyncResource)
     injector = FastAPIInjector(services.build_provider())

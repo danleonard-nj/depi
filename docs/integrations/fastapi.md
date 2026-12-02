@@ -68,7 +68,7 @@ fragility.
 
 - Scope opened by the ASGI middleware for `http` and `websocket` requests;
   lifespan and other ASGI traffic pass through untouched.
-- Disposal runs through `__aexit__` after the response body is sent, so async
+- The scope is disposed asynchronously after the response body is sent, so async
   cleanup on scoped instances is awaited — even when the endpoint raised.
 - Scoped / singleton / transient behaviour matches the other adapters.
 

@@ -5,15 +5,19 @@ state of the code, not a roadmap.
 
 ## Non-goals
 
-### No provider-level disposal
+### No disposal of transients, or during in-flight resolution
 
-[`ServiceProvider`][depi.ServiceProvider] has no `dispose()` or `close()`.
-Singletons are never cleaned up by `depi` — a singleton connection pool or
-client stays open until it is garbage-collected. Deterministic shutdown of
-process-wide resources is the application's job: hold the reference in the
-composition root and close it after the app stops. See
-[Releasing resources](../guides/resource-teardown.md). Only **scoped** instances
-are disposed, and only when their scope ends.
+Transients are not tracked, so `depi` never calls their cleanup hooks; close a
+resource-holding transient yourself, or register it scoped. Disposing a provider
+or scope while other threads or tasks are still resolving from it is
+unsupported: an instance finished after disposal began may not be disposed. See
+[Disposal](../concepts/disposal.md#limitations).
+
+### No automatic provider disposal in the adapters
+
+The framework adapters dispose request scopes, not the root provider. Dispose it
+from your application's shutdown; see
+[Releasing resources](../guides/resource-teardown.md#disposing-the-provider-under-a-web-framework).
 
 ### No injection without annotations
 
@@ -99,7 +103,7 @@ not shipped.
 
 ## Maturity
 
-The core is version 0.1.1 and the four adapters are version 0.1.0; all are
+The core is version 0.2.0 and the four adapters are version 0.1.1; all are
 marked Beta. The container design has been developed since 2020, with a
 same-design predecessor used in a production service since 2022. See
 [About](index.md#provenance-and-maturity) for the verified history; treat the
@@ -108,6 +112,6 @@ current package version as the compatibility signal.
 ## Versioning
 
 The project states it follows semantic versioning and keeps backwards
-compatibility within a major version. Adapters pin `pydepi>=0.1,<0.2`; a core
+compatibility within a major version. Adapters pin `pydepi>=0.1,<0.3`; a core
 change to `depi.integration` or `depi.context` is a breaking change for all
 four.
